@@ -1,30 +1,33 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:barber_point/telas/tela_inicial.dart';
+import 'package:barber_point/telas/tela_cadastro.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:barber_point/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    
+  testWidgets('formata telefone brasileiro durante a digitação', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: TelaCadastro()));
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    final campoTelefone = find.byType(TextField).at(2);
+    await tester.enterText(campoTelefone, '11987654321');
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    expect(
+      tester.widget<TextField>(campoTelefone).controller!.text,
+      '(11) 98765-4321',
+    );
+  });
+
+  testWidgets('navega entre abas pelo BottomNavigationBar', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: TelaInicial()),
+    );
+
+    expect(find.text('Início'), findsNWidgets(2));
+    expect(find.byType(BottomNavigationBar), findsOneWidget);
+
+    await tester.tap(find.text('Agendar').last);
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('Agendamento'), findsOneWidget);
+    expect(find.text('Serviços'), findsOneWidget);
   });
 }

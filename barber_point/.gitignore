@@ -33,6 +33,12 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Dados locais da API (contêm contas de demonstração)
+/api/dados.json
+/api/node_modules/
+/api/.env
+/.env
+
 # Symbolication related
 app.*.symbols
 
