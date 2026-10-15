@@ -62,10 +62,10 @@ class _TelaCadastroState extends State<TelaCadastro> {
       return;
     }
 
-    if (senha.length < 4) {
+    if (senha.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('A senha deve ter pelo menos 4 caracteres.'),
+          content: Text('A senha deve ter pelo menos 6 caracteres.'),
         ),
       );
       return;

@@ -46,6 +46,20 @@ class Agendamento {
   };
 }
 
+class ServicoApp {
+  final String id;
+  final String nome;
+  final double preco;
+
+  const ServicoApp({required this.id, required this.nome, required this.preco});
+
+  factory ServicoApp.fromJson(Map<String, dynamic> json) => ServicoApp(
+    id: json['id'] as String,
+    nome: json['nome'] as String,
+    preco: (json['preco'] as num).toDouble(),
+  );
+}
+
 class AppStorageErro implements Exception {
   final String mensagem;
 
@@ -63,14 +77,28 @@ class AppStorage {
   static const _apiConfigurada = String.fromEnvironment('API_URL');
 
   static String get _enderecoApi {
-    if (_apiConfigurada.isNotEmpty) return _apiConfigurada;
-    if (kIsWeb) return 'http://localhost:3000';
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      // Em dispositivo físico, usar localhost com adb reverse tcp:3000 tcp:3000
-      // permite que o app acesse a API rodando no computador durante a demo.
-      return 'http://localhost:3000';
+    final endereco = _apiConfigurada.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (endereco.isEmpty) {
+      throw const AppStorageErro(
+        'A API ainda não foi configurada. Compile o app com o endereço HTTPS '
+        'da API compartilhada com o site.',
+      );
     }
-    return 'http://127.0.0.1:3000';
+
+    final uri = Uri.tryParse(endereco);
+    final httpsValido =
+        uri != null && uri.scheme == 'https' && uri.hasAuthority;
+    final httpLocalEmDebug =
+        kDebugMode &&
+        uri != null &&
+        uri.scheme == 'http' &&
+        (uri.host == 'localhost' || uri.host == '127.0.0.1');
+    if (!httpsValido && !httpLocalEmDebug) {
+      throw const AppStorageErro(
+        'O endereço da API precisa usar HTTPS. Configure a URL pública do site.',
+      );
+    }
+    return endereco;
   }
 
   static Future<http.Response> _enviarRequisicao(
@@ -80,12 +108,13 @@ class AppStorage {
     Map<String, dynamic>? dados,
   }) async {
     final endereco = Uri.parse(
-      '$_enderecoApi$rota',
+      '$_enderecoApi/api/mobile$rota',
     ).replace(queryParameters: parametros);
     final preferences = await SharedPreferences.getInstance();
     final token = preferences.getString(_tokenKey);
     final cabecalhos = {
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
     };
     try {
@@ -93,15 +122,15 @@ class AppStorage {
         case 'GET':
           return await http
               .get(endereco, headers: cabecalhos)
-              .timeout(const Duration(seconds: 8));
+              .timeout(const Duration(seconds: 25));
         case 'POST':
           return await http
               .post(endereco, headers: cabecalhos, body: jsonEncode(dados))
-              .timeout(const Duration(seconds: 8));
+              .timeout(const Duration(seconds: 25));
         case 'DELETE':
           return await http
               .delete(endereco, headers: cabecalhos)
-              .timeout(const Duration(seconds: 8));
+              .timeout(const Duration(seconds: 25));
         default:
           throw const AppStorageErro('Não foi possível concluir essa ação.');
       }
@@ -115,13 +144,28 @@ class AppStorage {
   }
 
   static Map<String, dynamic> _lerResposta(http.Response resposta) {
-    final dados = jsonDecode(resposta.body) as Map<String, dynamic>;
     if (resposta.statusCode >= 400) {
-      throw AppStorageErro(
-        dados['erro'] as String? ?? 'Não foi possível concluir essa ação.',
-      );
+      throw AppStorageErro(_mensagemErro(resposta));
     }
+    final dados = jsonDecode(resposta.body) as Map<String, dynamic>;
     return dados;
+  }
+
+  static String _mensagemErro(http.Response resposta) {
+    try {
+      final corpo = jsonDecode(resposta.body);
+      if (corpo is Map<String, dynamic>) {
+        return corpo['erro'] as String? ??
+            corpo['message'] as String? ??
+            'Não foi possível concluir essa ação.';
+      }
+    } catch (_) {
+      // Respostas HTML de uma rota ainda não implantada também viram erro legível.
+    }
+    if (resposta.statusCode == 404) {
+      return 'A API do BarberPoint ainda não está publicada. Atualize o site e tente novamente.';
+    }
+    return 'Não foi possível concluir essa ação.';
   }
 
   static Future<bool> estaLogado() async {
@@ -138,6 +182,13 @@ class AppStorage {
 
   static Future<void> deslogarUsuario() async {
     final preferences = await SharedPreferences.getInstance();
+    if (preferences.getString(_tokenKey) != null) {
+      try {
+        await _enviarRequisicao('POST', '/logout');
+      } catch (_) {
+        // A sessão local deve ser encerrada mesmo sem conexão com a API.
+      }
+    }
     await preferences.setBool(_sessaoKey, false);
     await preferences.remove(_emailKey);
     await preferences.remove(_tipoUsuarioKey);
@@ -152,6 +203,7 @@ class AppStorage {
   static Future<List<Agendamento>> listarAgendamentos({
     bool todos = false,
     bool painelAdmin = false,
+    String? data,
   }) async {
     final preferences = await SharedPreferences.getInstance();
     final email = preferences.getString(_emailKey);
@@ -166,19 +218,26 @@ class AppStorage {
       parametros: painelAdmin
           ? {'painel': '1', 'email': email!}
           : todos
-          ? {'todos': '1'}
+          ? {'todos': '1', ...?(data == null ? null : {'data': data})}
           : {'email': email!},
     );
     if (resposta.statusCode >= 400) {
-      final dadosErro = jsonDecode(resposta.body) as Map<String, dynamic>;
-      throw AppStorageErro(
-        dadosErro['erro'] as String? ??
-            'Não foi possível carregar os agendamentos.',
-      );
+      throw AppStorageErro(_mensagemErro(resposta));
     }
     final lista = jsonDecode(resposta.body) as List<dynamic>;
     return lista
         .map((item) => Agendamento.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  static Future<List<ServicoApp>> listarServicos() async {
+    final resposta = await _enviarRequisicao('GET', '/servicos');
+    if (resposta.statusCode >= 400) {
+      _lerResposta(resposta);
+    }
+    final lista = jsonDecode(resposta.body) as List<dynamic>;
+    return lista
+        .map((item) => ServicoApp.fromJson(item as Map<String, dynamic>))
         .toList();
   }
 

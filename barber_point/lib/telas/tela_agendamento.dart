@@ -2,13 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../dados/app_storage.dart';
 
-class Servico {
-  final String nome;
-  final double preco;
-
-  const Servico(this.nome, this.preco);
-}
-
 class TelaAgendamento extends StatefulWidget {
   const TelaAgendamento({super.key});
 
@@ -17,14 +10,17 @@ class TelaAgendamento extends StatefulWidget {
 }
 
 class _TelaAgendamentoState extends State<TelaAgendamento> {
-  final _servicos = const [
-    Servico('Corte', 25.0),
-    Servico('Barba', 15.0),
-    Servico('Corte + Barba', 35.0),
-    Servico('Sobrancelha', 5.0),
-  ];
-  final _horarios = List.generate(19, (indice) {
-    final minutos = 8 * 60 + indice * 30;
+  static DateTime _proximoDiaUtil(DateTime data) {
+    var dia = DateUtils.dateOnly(data);
+    while (dia.weekday == DateTime.sunday) {
+      dia = dia.add(const Duration(days: 1));
+    }
+    return dia;
+  }
+
+  List<ServicoApp> _servicos = [];
+  final _horarios = List.generate(21, (indice) {
+    final minutos = 7 * 60 + indice * 30;
     final hora = minutos ~/ 60;
     final minuto = minutos % 60;
     return '${hora.toString().padLeft(2, '0')}:'
@@ -32,18 +28,37 @@ class _TelaAgendamentoState extends State<TelaAgendamento> {
   });
   String? _servicoSelecionado;
   String? _horarioSelecionado;
-  DateTime _dataSelecionada = DateTime.now();
+  DateTime _dataSelecionada = _proximoDiaUtil(DateTime.now());
   List<Agendamento> _agendamentos = [];
+  bool _carregandoServicos = true;
 
   @override
   void initState() {
     super.initState();
+    _carregarServicos();
     _carregarAgendamentos();
+  }
+
+  Future<void> _carregarServicos() async {
+    try {
+      final servicos = await AppStorage.listarServicos();
+      if (mounted) setState(() => _servicos = servicos);
+    } on AppStorageErro catch (erro) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(erro.mensagem)));
+    } finally {
+      if (mounted) setState(() => _carregandoServicos = false);
+    }
   }
 
   Future<void> _carregarAgendamentos() async {
     try {
-      final agendamentos = await AppStorage.listarAgendamentos(todos: true);
+      final agendamentos = await AppStorage.listarAgendamentos(
+        todos: true,
+        data: _dataFormatada(_dataSelecionada),
+      );
       if (mounted) setState(() => _agendamentos = agendamentos);
     } on AppStorageErro catch (erro) {
       if (!mounted) return;
@@ -81,9 +96,12 @@ class _TelaAgendamentoState extends State<TelaAgendamento> {
   Future<void> _selecionarData() async {
     final data = await showDatePicker(
       context: context,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 90)),
+      firstDate: DateUtils.dateOnly(DateTime.now()),
+      lastDate: DateUtils.dateOnly(
+        DateTime.now().add(const Duration(days: 90)),
+      ),
       initialDate: _dataSelecionada,
+      selectableDayPredicate: (data) => data.weekday != DateTime.sunday,
     );
     if (data != null) {
       setState(() {
@@ -155,37 +173,44 @@ class _TelaAgendamentoState extends State<TelaAgendamento> {
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 10),
-          ..._servicos.map((servico) {
-            final selecionado = _servicoSelecionado == servico.nome;
-            return GestureDetector(
-              onTap: () => setState(() => _servicoSelecionado = servico.nome),
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: selecionado
-                      ? Colors.amber.withValues(alpha: 0.15)
-                      : Colors.grey[900],
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: selecionado ? Colors.amber : Colors.grey.shade700,
-                    width: selecionado ? 2 : 1,
+          if (_carregandoServicos)
+            const Center(child: CircularProgressIndicator())
+          else if (_servicos.isEmpty)
+            const Text('Nenhum serviço disponível no momento.')
+          else
+            ..._servicos.map((servico) {
+              final selecionado = _servicoSelecionado == servico.nome;
+              return GestureDetector(
+                onTap: () => setState(() => _servicoSelecionado = servico.nome),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: selecionado
+                        ? Colors.amber.withValues(alpha: 0.15)
+                        : Colors.grey[900],
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selecionado ? Colors.amber : Colors.grey.shade700,
+                      width: selecionado ? 2 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selecionado
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        color: selecionado ? Colors.amber : Colors.white70,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(servico.nome)),
+                      Text('R\$ ${servico.preco.toStringAsFixed(2)}'),
+                    ],
                   ),
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      selecionado ? Icons.check_circle : Icons.circle_outlined,
-                      color: selecionado ? Colors.amber : Colors.white70,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(child: Text(servico.nome)),
-                    Text('R\$ ${servico.preco.toStringAsFixed(2)}'),
-                  ],
-                ),
-              ),
-            );
-          }),
+              );
+            }),
           const SizedBox(height: 20),
           OutlinedButton.icon(
             onPressed: _selecionarData,
@@ -219,7 +244,9 @@ class _TelaAgendamentoState extends State<TelaAgendamento> {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: _salvar,
+              onPressed: _servicos.isEmpty || _carregandoServicos
+                  ? null
+                  : _salvar,
               icon: const Icon(Icons.save),
               label: const Text('Salvar agendamento'),
             ),
